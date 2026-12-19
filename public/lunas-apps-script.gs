@@ -188,7 +188,7 @@ function setupLunas_(){
   if(!ss)throw new Error('Buka Apps Script melalui menu Ekstensi pada spreadsheet Lunas yang sudah ada.');
   const sheet=ss.getSheetByName('Transaksi');
   if(!sheet)throw new Error('Tab Transaksi tidak ditemukan. Tidak ada data yang diubah.');
-  LunasCore.replay(sheet.getRange(1,1,Math.max(1,sheet.getLastRow()),16).getValues());
+  LunasCore.replay(sheet.getRange(1,1,Math.max(1,sheet.getLastRow()),17).getValues());
   const lock=LockService.getScriptLock();lock.waitLock(30000);
   try{
     const pepper=Utilities.getUuid()+Utilities.getUuid();
@@ -227,7 +227,7 @@ function readLunas_(props){
   const sheet=SpreadsheetApp.openById(props.getProperty('SPREADSHEET_ID')).getSheetByName('Transaksi');
   if(!sheet)throw new Error('Tab Transaksi tidak ditemukan.');
   const count=sheet.getLastRow();if(count>50000)throw new Error('Jurnal melebihi 50.000 baris.');
-  const rows=sheet.getRange(1,1,Math.max(count,1),16).getValues();
+  const rows=sheet.getRange(1,1,Math.max(count,1),17).getValues();
   const projection=LunasCore.replay(rows);return {sheet,rows,projection};
 }
 function canonicalLunas_(value){if(Array.isArray(value))return '['+value.map(canonicalLunas_).join(',')+']';if(value&&typeof value==='object')return '{'+Object.keys(value).sort().map(key=>JSON.stringify(key)+':'+canonicalLunas_(value[key])).join(',')+'}';return JSON.stringify(value);}
@@ -248,7 +248,7 @@ function writeLunas_(request,props){
   if(row.some(value=>typeof value==='string'&&value.startsWith('=')))throw new Error('Nama dan nomor kontrak tidak boleh diawali tanda =.');
   if(rows.length>=50000)throw new Error('Jurnal melebihi 50.000 baris.');
   if(rows.length>=sheet.getMaxRows())sheet.insertRowsAfter(sheet.getMaxRows(),100);
-  sheet.getRange(rows.length+1,1,1,16).setNumberFormat('@').setValues([row]);SpreadsheetApp.flush();
+  sheet.getRange(rows.length+1,1,1,17).setNumberFormat('@').setValues([row]);SpreadsheetApp.flush();
   const saved=readLunas_(props);if(!saved.projection.accepted.has(id))throw new Error('Catatan belum terkonfirmasi. Muat ulang untuk memeriksa riwayat.');return saved.rows;
 }
 function writeBatchLunas_(request,props){
@@ -278,7 +278,7 @@ function writeBatchLunas_(request,props){
     projection.revisions.set(action.debtId,action.id);pending.push(row);
   }
   if(rows.length+pending.length>sheet.getMaxRows())sheet.insertRowsAfter(sheet.getMaxRows(),Math.max(100,rows.length+pending.length-sheet.getMaxRows()));
-  sheet.getRange(rows.length+1,1,pending.length,16).setNumberFormat('@').setValues(pending);SpreadsheetApp.flush();
+  sheet.getRange(rows.length+1,1,pending.length,17).setNumberFormat('@').setValues(pending);SpreadsheetApp.flush();
   const saved=readLunas_(props);
   if(actions.some(a=>!saved.projection.accepted.has(a.id)))throw new Error('Hasil penyimpanan belum terkonfirmasi. Muat ulang untuk memeriksa riwayat sebelum mencoba lagi.');
   return saved.rows;
