@@ -1,9 +1,9 @@
 import {useState} from 'react';
 
-export default function RupiahInput({name,placeholder,onValueChange}:{name:string;placeholder:string;onValueChange:(value:number)=>void}){
+export default function RupiahInput({name,placeholder,onValueChange,required=true}:{name:string;placeholder:string;onValueChange:(value:number)=>void;required?:boolean}){
   const [digits,setDigits]=useState('');
   return <>
-    <input type="text" inputMode="numeric" required placeholder={placeholder} autoComplete="off" maxLength={32}
+    <input type="text" inputMode="numeric" required={required} placeholder={placeholder} autoComplete="off" maxLength={32}
       onChange={event=>{
         const input=event.currentTarget,raw=input.value,caret=input.selectionStart??raw.length;
         const before=raw.slice(0,caret).replace(/\D/g,'').length;
