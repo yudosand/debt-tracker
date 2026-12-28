@@ -76,14 +76,14 @@ function readLunas_(props){
 function canonicalLunas_(value){if(Array.isArray(value))return '['+value.map(canonicalLunas_).join(',')+']';if(value&&typeof value==='object')return '{'+Object.keys(value).sort().map(key=>JSON.stringify(key)+':'+canonicalLunas_(value[key])).join(',')+'}';return JSON.stringify(value);}
 function writeLunas_(request,props){
   const {sheet,rows,projection}=readLunas_(props),action=request.action;
-  if(!action||!['add','pay','undo'].includes(action.type))throw new Error('Aksi tidak valid.');
+  if(!action||!['add','pay','undo','hide','unhide'].includes(action.type))throw new Error('Aksi tidak valid.');
   const id=LunasCore.actionId(action),existing=rows.slice(1).find(row=>row[0]===id);
   if(existing){
     if(canonicalLunas_(LunasCore.decodeEntry(existing,0).action)!==canonicalLunas_(action))throw new Error('ID transaksi digunakan untuk data berbeda.');
     if(projection.accepted.has(id))return rows;
     throw new Error('Catatan sebelumnya bentrok. Muat ulang sebelum membuat catatan baru.');
   }
-  const debtId=action.type==='add'?action.debt.id:action.type==='pay'?action.debtId:projection.ledger.payments.find(p=>p.id===action.paymentId)?.debtId;
+  const debtId=action.type==='add'?action.debt.id:action.type==='undo'?projection.ledger.payments.find(p=>p.id===action.paymentId)?.debtId:action.debtId;
   if((projection.revisions.get(debtId)||'')!==request.revision)throw new Error('Data berubah di perangkat lain. Muat ulang sebelum mencatat pembayaran.');
   const row=LunasCore.encodeEntry(action,projection);
   // Plain text prevents Sheets from evaluating user-entered names as formulas.
@@ -126,6 +126,29 @@ function writeBatchLunas_(request,props){
   if(actions.some(a=>!saved.projection.accepted.has(a.id)))throw new Error('Hasil penyimpanan belum terkonfirmasi. Muat ulang untuk memeriksa riwayat sebelum mencoba lagi.');
   return saved.rows;
 }
+function sanitizeBudgetLunas_(raw){
+  const categories=[];
+  if(raw&&Array.isArray(raw.categories)){
+    for(const c of raw.categories){
+      if(!c||typeof c!=='object')continue;
+      const id=String(c.id==null?'':c.id),name=String(c.name==null?'':c.name).slice(0,60),perDay=Number(c.perDay);
+      if(!/^[\w-]{1,80}$/.test(id)||!name.trim()||name.charAt(0)==='='||!isFinite(perDay)||perDay<0||perDay>1e12)continue;
+      categories.push({id,name,perDay});
+      if(categories.length>=50)break;
+    }
+  }
+  return {categories};
+}
+function readBudgetLunas_(props){
+  const raw=props.getProperty('LUNAS_BUDGET');
+  if(!raw)return {categories:[]};
+  try{return sanitizeBudgetLunas_(JSON.parse(raw));}catch(error){return {categories:[]};}
+}
+function writeBudgetLunas_(request,props){
+  const budget=sanitizeBudgetLunas_(request.budget),json=JSON.stringify(budget);
+  if(json.length>8000)throw new Error('Rencana pengeluaran terlalu besar.');
+  props.setProperty('LUNAS_BUDGET',json);return budget;
+}
 function lunasRequest(request){
   const lock=LockService.getScriptLock();
   try{
@@ -139,6 +162,8 @@ function lunasRequest(request){
     if(request.method==='read')return {ok:true,data:readLunas_(props).rows};
     if(request.method==='write')return {ok:true,data:writeLunas_(request,props)};
     if(request.method==='writeBatch')return {ok:true,data:writeBatchLunas_(request,props)};
+    if(request.method==='readBudget')return {ok:true,data:readBudgetLunas_(props)};
+    if(request.method==='writeBudget')return {ok:true,data:writeBudgetLunas_(request,props)};
     throw new Error('Aksi tidak dikenal.');
   }catch(error){return {ok:false,code:error.code||'REQUEST',message:error.message||'Penyimpanan gagal.'};}
   finally{if(lock.hasLock())lock.releaseLock();}

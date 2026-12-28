@@ -1,9 +1,11 @@
 import {useState} from 'react';
 
-export default function RupiahInput({name,placeholder,onValueChange,required=true}:{name:string;placeholder:string;onValueChange:(value:number)=>void;required?:boolean}){
-  const [digits,setDigits]=useState('');
+export default function RupiahInput({name,placeholder,onValueChange,required=true,defaultValue}:{name:string;placeholder:string;onValueChange:(value:number)=>void;required?:boolean;defaultValue?:number}){
+  const seed=defaultValue&&defaultValue>0?String(Math.trunc(defaultValue)):'';
+  const [digits,setDigits]=useState(seed);
   return <>
     <input type="text" inputMode="numeric" required={required} placeholder={placeholder} autoComplete="off" maxLength={32}
+      defaultValue={seed?'Rp'+seed.replace(/\B(?=(\d{3})+(?!\d))/g,'.'):undefined}
       onChange={event=>{
         const input=event.currentTarget,raw=input.value,caret=input.selectionStart??raw.length;
         const before=raw.slice(0,caret).replace(/\D/g,'').length;

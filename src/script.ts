@@ -1,5 +1,7 @@
 import {replay} from './journal';
 import type {Action} from './debt';
+import {sanitizeBudget} from './budget';
+import type {Budget} from './budget';
 import {clearScriptSession,getScriptSession,parseScriptUrl,storeScriptSession} from './script-session';
 export {getScriptConfig,getScriptSession,saveScriptConfig,SCRIPT_SESSION_KEY,SCRIPT_CONFIG_KEY} from './script-session';
 export type {ScriptConfig} from './script-session';
@@ -74,8 +76,10 @@ export const scriptSheets={
   async read(url:string){const rows=await request(url,{method:'read',token:token(url)}) as unknown[][];if(!Array.isArray(rows))throw new Error('Format data spreadsheet tidak valid.');return replay(rows);},
   async write(url:string,action:Action){
     const before=await scriptSheets.read(url);
-    const debtId=action.type==='add'?action.debt.id:action.type==='pay'?action.debtId:before.ledger.payments.find(p=>p.id===action.paymentId)?.debtId;
+    const debtId=action.type==='add'?action.debt.id:action.type==='undo'?before.ledger.payments.find(p=>p.id===action.paymentId)?.debtId:action.debtId;
     const rows=await request(url,{method:'write',token:token(url),action,revision:before.revisions.get(debtId||'')||''}) as unknown[][];
     if(!Array.isArray(rows))throw new Error('Format respons penyimpanan tidak valid.');return replay(rows);
-  }
+  },
+  async readBudget(url:string){return sanitizeBudget(await request(url,{method:'readBudget',token:token(url)}));},
+  async writeBudget(url:string,budget:Budget){return sanitizeBudget(await request(url,{method:'writeBudget',token:token(url),budget}));}
 };

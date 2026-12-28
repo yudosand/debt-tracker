@@ -8,9 +8,9 @@ export type Cell=string|number;
 export type Entry={id:string;debtId:string;action:Action;at:string;revision:string};
 export type Projection={ledger:Ledger;revisions:Map<string,string>;accepted:Set<string>;conflicts:{id:string;row:number;reason:string}[]};
 const idOK=(s:unknown):s is string=>typeof s==='string'&&/^[\w-]{1,170}$/.test(s);
-export function actionId(a:Action){return a.type==='add'?'add-'+a.debt.id:a.type==='pay'?a.id:'undo-'+a.paymentId;}
+export function actionId(a:Action){return a.type==='add'?'add-'+a.debt.id:a.type==='undo'?'undo-'+a.paymentId:a.id;}
 export function encodeEntry(a:Action,p:Projection,at=new Date().toISOString()):Cell[]{
-  const debt=a.type==='add'?a.debt:a.type==='pay'?p.ledger.debts.find(d=>d.id===a.debtId):p.ledger.debts.find(d=>d.id===p.ledger.payments.find(x=>x.id===a.paymentId)?.debtId);
+  const debt=a.type==='add'?a.debt:a.type==='undo'?p.ledger.debts.find(d=>d.id===p.ledger.payments.find(x=>x.id===a.paymentId)?.debtId):p.ledger.debts.find(d=>d.id===a.debtId);
   if(!debt)throw new Error('Kontrak tidak ditemukan.');
   applyAction(p.ledger,a,at);
   return[actionId(a),a.type,at,debt.id,debt.name,debt.contract,debt.principal,debt.months,debt.installment,debt.initialPaid,debt.firstDue,debt.color,a.type==='pay'?a.number:'',a.type==='pay'?a.paidAt:'',a.type==='undo'?a.paymentId:'',p.revisions.get(debt.id)||'',debt.indefinite?1:''];
@@ -26,6 +26,8 @@ export function decodeEntry(row:unknown[],n:number):Entry{
     action={type:'pay',id,debtId,number,paidAt};
   }else if(type==='undo'){
     if(!idOK(paymentId))throw new Error(`Baris ${n}: referensi pembatalan tidak valid.`);action={type:'undo',paymentId};
+  }else if(type==='hide'||type==='unhide'){
+    action=type==='hide'?{type:'hide',debtId,id}:{type:'unhide',debtId,id};
   }else throw new Error(`Baris ${n}: aksi tidak dikenal.`);
   return{id,debtId,at,action,revision:typeof revision==='string'?revision:''};
 }

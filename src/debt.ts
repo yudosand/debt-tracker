@@ -1,7 +1,7 @@
-export type Debt = { id:string; name:string; contract:string; principal:number; months:number; installment:number; initialPaid:number; firstDue:string; color:string; indefinite?:boolean };
+export type Debt = { id:string; name:string; contract:string; principal:number; months:number; installment:number; initialPaid:number; firstDue:string; color:string; indefinite?:boolean; hidden?:boolean };
 export type Payment = { id:string; debtId:string; number:number; amount:number; paidAt:string; createdAt:string; voidedAt:string };
 export type Ledger = { debts:Debt[]; payments:Payment[] };
-export type Action = {type:'add';debt:Debt}|{type:'pay';debtId:string;number:number;id:string;paidAt:string}|{type:'undo';paymentId:string};
+export type Action = {type:'add';debt:Debt}|{type:'pay';debtId:string;number:number;id:string;paidAt:string}|{type:'undo';paymentId:string}|{type:'hide';debtId:string;id:string}|{type:'unhide';debtId:string;id:string};
 export const rupiah=(v:number)=>new Intl.NumberFormat('id-ID',{style:'currency',currency:'IDR',maximumFractionDigits:0}).format(v);
 export const today=()=>new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Jakarta',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date());
 export function dueDate(d:Debt,n:number){const[y,m,day]=d.firstDue.split('-').map(Number);const date=new Date(Date.UTC(y,m-1+n-1,1));const last=new Date(Date.UTC(date.getUTCFullYear(),date.getUTCMonth()+1,0)).getUTCDate();date.setUTCDate(Math.min(day,last));return date.toISOString().slice(0,10);}
@@ -46,6 +46,9 @@ export function applyAction(ledger:Ledger,a:Action,now=new Date().toISOString())
   }else if(a.type==='undo'){
     const p=next.payments.find(p=>p.id===a.paymentId);if(!p)throw new Error('Pembayaran tidak ditemukan.');if(p.voidedAt)return next;
     if(next.payments.some(x=>x.debtId===p.debtId&&!x.voidedAt&&x.number>p.number))throw new Error('Hanya pembayaran terakhir per utang yang dapat dibatalkan.');p.voidedAt=now;
+  }else if(a.type==='hide'||a.type==='unhide'){
+    if(typeof a.id!=='string'||!/^[\w-]{1,80}$/.test(a.id))throw new Error('ID aksi tidak valid.');
+    const d=next.debts.find(d=>d.id===a.debtId);if(!d)throw new Error('Utang tidak ditemukan.');d.hidden=a.type==='hide';
   }else throw new Error('Aksi tidak dikenali.');return next;
 }
 // Data contoh generik untuk mode lokal/demo (sebelum tersambung ke Google Sheets).
