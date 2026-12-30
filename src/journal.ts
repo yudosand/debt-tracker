@@ -1,4 +1,4 @@
-import {applyAction,validateDebt,validDate} from './debt.ts';
+import {applyAction,validateDebt,validateSaving,validDate} from './debt.ts';
 import type {Action,Ledger} from './debt.ts';
 
 // A single append-only journal makes concurrent writes non-destructive. Replaying
@@ -8,8 +8,16 @@ export type Cell=string|number;
 export type Entry={id:string;debtId:string;action:Action;at:string;revision:string};
 export type Projection={ledger:Ledger;revisions:Map<string,string>;accepted:Set<string>;conflicts:{id:string;row:number;reason:string}[]};
 const idOK=(s:unknown):s is string=>typeof s==='string'&&/^[\w-]{1,170}$/.test(s);
-export function actionId(a:Action){return a.type==='add'?'add-'+a.debt.id:a.type==='undo'?'undo-'+a.paymentId:a.id;}
+export function actionId(a:Action){return a.type==='add'?'add-'+a.debt.id:a.type==='undo'?'undo-'+a.paymentId:a.type==='add-saving'?'saving-'+a.saving.id:a.type==='undo-saving'?'undosaving-'+a.entryId:a.id;}
 export function encodeEntry(a:Action,p:Projection,at=new Date().toISOString()):Cell[]{
+  if(a.type==='add-saving'||a.type==='deposit'||a.type==='withdraw'||a.type==='undo-saving'){
+    const savingId=a.type==='add-saving'?a.saving.id:a.type==='undo-saving'?(p.ledger.savingEntries||[]).find(e=>e.id===a.entryId)?.savingId:a.savingId;
+    if(!savingId)throw new Error('Tabungan tidak ditemukan.');
+    applyAction(p.ledger,a,at);const rev=p.revisions.get(savingId)||'';
+    if(a.type==='add-saving')return[actionId(a),a.type,at,savingId,a.saving.name,a.saving.note,'','','','','',a.saving.color,'','','',rev,''];
+    if(a.type==='undo-saving')return[actionId(a),a.type,at,savingId,'','','','','','','','','','',a.entryId,rev,''];
+    return[actionId(a),a.type,at,savingId,'',a.note,'','','','','','',a.amount,a.at,'',rev,''];
+  }
   const debt=a.type==='add'?a.debt:a.type==='undo'?p.ledger.debts.find(d=>d.id===p.ledger.payments.find(x=>x.id===a.paymentId)?.debtId):p.ledger.debts.find(d=>d.id===a.debtId);
   if(!debt)throw new Error('Kontrak tidak ditemukan.');
   applyAction(p.ledger,a,at);
@@ -28,12 +36,19 @@ export function decodeEntry(row:unknown[],n:number):Entry{
     if(!idOK(paymentId))throw new Error(`Baris ${n}: referensi pembatalan tidak valid.`);action={type:'undo',paymentId};
   }else if(type==='hide'||type==='unhide'){
     action=type==='hide'?{type:'hide',debtId,id}:{type:'unhide',debtId,id};
+  }else if(type==='add-saving'){
+    const saving={id:debtId,name,note:typeof contract==='string'?contract:'',color} as Parameters<typeof validateSaving>[0];validateSaving(saving);action={type:'add-saving',saving};
+  }else if(type==='deposit'||type==='withdraw'){
+    if(typeof number!=='number'||!Number.isSafeInteger(number)||number<1||typeof paidAt!=='string'||!validDate(paidAt)||(contract!==undefined&&contract!==''&&typeof contract!=='string'))throw new Error(`Baris ${n}: data tabungan tidak valid.`);
+    action={type,id,savingId:debtId,amount:number,note:typeof contract==='string'?contract:'',at:paidAt};
+  }else if(type==='undo-saving'){
+    if(!idOK(paymentId))throw new Error(`Baris ${n}: referensi pembatalan tabungan tidak valid.`);action={type:'undo-saving',entryId:paymentId};
   }else throw new Error(`Baris ${n}: aksi tidak dikenal.`);
   return{id,debtId,at,action,revision:typeof revision==='string'?revision:''};
 }
 export function replay(rows:unknown[][]):Projection{
   if(!rows.length||HEADERS.some((h,i)=>rows[0][i]!==h))throw new Error('Header tab Transaksi tidak sesuai. Pilih spreadsheet yang dibuat oleh Lunas.');
-  const p:Projection={ledger:{debts:[],payments:[]},revisions:new Map(),accepted:new Set(),conflicts:[]},seen=new Map<string,string>();
+  const p:Projection={ledger:{debts:[],payments:[],savings:[],savingEntries:[]},revisions:new Map(),accepted:new Set(),conflicts:[]},seen=new Map<string,string>();
   for(let i=1;i<rows.length;i++){
     const row=rows[i];if(row.every(v=>v===''||v===null||v===undefined))continue;
     const e=decodeEntry(row,i+1),serialized=JSON.stringify({debtId:e.debtId,action:e.action});
@@ -42,7 +57,9 @@ export function replay(rows:unknown[][]):Projection{
     try{
       const action=e.action;
       if(action.type==='undo'&&p.ledger.payments.find(x=>x.id===action.paymentId)?.debtId!==e.debtId)throw new Error('Referensi utang tidak cocok.');
+      if(action.type==='undo-saving'&&(p.ledger.savingEntries||[]).find(x=>x.id===action.entryId)?.savingId!==e.debtId)throw new Error('Referensi tabungan tidak cocok.');
       if(e.action.type==='add'&&p.ledger.debts.some(d=>d.id===e.debtId))throw new Error('Kontrak sudah ada.');
+      if(e.action.type==='add-saving'&&(p.ledger.savings||[]).some(s=>s.id===e.debtId))throw new Error('Tabungan sudah ada.');
       p.ledger=applyAction(p.ledger,e.action,e.at);p.revisions.set(e.debtId,e.id);p.accepted.add(e.id);
     }catch(error){p.conflicts.push({id:e.id,row:i+1,reason:error instanceof Error?error.message:'Transaksi tidak valid.'});}
   }

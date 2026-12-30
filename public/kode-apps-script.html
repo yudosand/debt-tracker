@@ -41,6 +41,23 @@ function validateDebt(d) {
         throw new Error('Total cicilan tidak boleh kurang dari pokok pinjaman.');
 }
 function validDate(s) { return /^\d{4}-\d{2}-\d{2}$/.test(s) &amp;&amp; !Number.isNaN(Date.parse(s)) &amp;&amp; new Date(s).toISOString().slice(0, 10) === s; }
+function validateSaving(s) {
+    if (!s || typeof s.id !== 'string' || !/^[\w-]{1,80}$/.test(s.id) || typeof s.name !== 'string' || !s.name.trim() || s.name.length &gt; 80 || typeof s.note !== 'string' || s.note.length &gt; 100)
+        throw new Error('Nama tabungan atau catatan tidak valid.');
+    if (!['green', 'blue', 'orange', 'purple'].includes(s.color))
+        throw new Error('Warna tidak valid.');
+}
+function savingBalance(s, entries) {
+    const es = (entries || []).filter(e =&gt; e.savingId === s.id &amp;&amp; !e.voidedAt);
+    let deposits = 0, withdrawals = 0;
+    for (const e of es) {
+        if (e.kind === 'deposit')
+            deposits += e.amount;
+        else
+            withdrawals += e.amount;
+    }
+    return { deposits, withdrawals, balance: deposits - withdrawals, count: es.length };
+}
 function applyAction(ledger, a, now = new Date().toISOString()) {
     const next = JSON.parse(JSON.stringify(ledger));
     if (a.type === 'add') {
@@ -84,16 +101,90 @@ function applyAction(ledger, a, now = new Date().toISOString()) {
             throw new Error('Utang tidak ditemukan.');
         d.hidden = a.type === 'hide';
     }
+    else if (a.type === 'add-saving') {
+        validateSaving(a.saving);
+        next.savings ?? (next.savings = []);
+        next.savingEntries ?? (next.savingEntries = []);
+        if (next.savings.some(s =&gt; s.id === a.saving.id))
+            return next;
+        if (next.savings.length &gt;= 100)
+            throw new Error('Maksimum 100 tabungan.');
+        next.savings.push({ ...a.saving, name: a.saving.name.trim(), note: a.saving.note.trim() });
+    }
+    else if (a.type === 'deposit' || a.type === 'withdraw') {
+        if (typeof a.id !== 'string' || !/^[\w-]{1,80}$/.test(a.id))
+            throw new Error('ID transaksi tabungan tidak valid.');
+        next.savingEntries ?? (next.savingEntries = []);
+        if (next.savingEntries.some(e =&gt; e.id === a.id))
+            return next;
+        const s = (next.savings || []).find(s =&gt; s.id === a.savingId);
+        if (!s)
+            throw new Error('Tabungan tidak ditemukan.');
+        if (!Number.isSafeInteger(a.amount) || a.amount &lt; 1 || a.amount &gt; 1e12)
+            throw new Error('Nominal harus berupa rupiah bulat yang positif.');
+        if (typeof a.note !== 'string' || a.note.length &gt; 100)
+            throw new Error('Catatan terlalu panjang.');
+        if (!validDate(a.at) || a.at &gt; today())
+            throw new Error('Tanggal tidak valid atau masih di masa depan.');
+        if (a.type === 'withdraw' &amp;&amp; a.amount &gt; savingBalance(s, next.savingEntries).balance)
+            throw new Error('Nominal melebihi saldo tabungan.');
+        next.savingEntries.push({ id: a.id, savingId: s.id, kind: a.type, amount: a.amount, note: a.note.trim(), at: a.at, createdAt: now, voidedAt: '' });
+    }
+    else if (a.type === 'undo-saving') {
+        next.savingEntries ?? (next.savingEntries = []);
+        const e = next.savingEntries.find(e =&gt; e.id === a.entryId);
+        if (!e)
+            throw new Error('Transaksi tabungan tidak ditemukan.');
+        if (e.voidedAt)
+            return next;
+        if (next.savingEntries.some(x =&gt; x.savingId === e.savingId &amp;&amp; !x.voidedAt &amp;&amp; x.createdAt &gt; e.createdAt))
+            throw new Error('Hanya transaksi terakhir yang dapat dibatalkan.');
+        if (e.kind === 'deposit') {
+            const s = (next.savings || []).find(s =&gt; s.id === e.savingId);
+            if (s &amp;&amp; savingBalance(s, next.savingEntries.filter(x =&gt; x.id !== e.id)).balance &lt; 0)
+                throw new Error('Pembatalan membuat saldo tabungan negatif.');
+        }
+        e.voidedAt = now;
+    }
     else
         throw new Error('Aksi tidak dikenali.');
     return next;
+}
+// Data contoh generik untuk mode lokal/demo (sebelum tersambung ke Google Sheets).
+// Bukan data asli; data pribadi disimpan di spreadsheet Anda, bukan di kode.
+function demoLedger() {
+    return { debts: [
+            { id: 'contoh-cicilan', name: 'Cicilan Contoh', contract: 'CT-001', principal: 12000000, months: 12, installment: 1100000, initialPaid: 3, firstDue: '2026-06-10', color: 'orange' },
+            { id: 'contoh-kpr', name: 'Pinjaman Contoh', contract: 'CT-002', principal: 24000000, months: 24, installment: 1150000, initialPaid: 5, firstDue: '2026-03-05', color: 'purple' },
+            { id: 'contoh-wajib', name: 'Pengeluaran Wajib (contoh)', contract: 'Rutin bulanan', principal: 1000000, months: 1, installment: 1000000, initialPaid: 0, firstDue: '2026-12-01', color: 'green', indefinite: true }
+        ], payments: [], savings: [
+            { id: 'contoh-darurat', name: 'Dana Darurat (contoh)', note: 'Target 6x pengeluaran bulanan', color: 'blue' },
+            { id: 'contoh-liburan', name: 'Tabungan Liburan (contoh)', note: '', color: 'green' }
+        ], savingEntries: [
+            { id: 'se-1', savingId: 'contoh-darurat', kind: 'deposit', amount: 2000000, note: 'Setoran awal', at: '2026-10-05', createdAt: '2026-10-05T03:00:00.000Z', voidedAt: '' },
+            { id: 'se-2', savingId: 'contoh-darurat', kind: 'deposit', amount: 2000000, note: 'Rutin November', at: '2026-11-05', createdAt: '2026-11-05T03:00:00.000Z', voidedAt: '' },
+            { id: 'se-3', savingId: 'contoh-liburan', kind: 'deposit', amount: 1500000, note: '', at: '2026-11-20', createdAt: '2026-11-20T03:00:00.000Z', voidedAt: '' },
+            { id: 'se-4', savingId: 'contoh-darurat', kind: 'withdraw', amount: 1000000, note: 'Servis motor', at: '2026-12-10', createdAt: '2026-12-10T03:00:00.000Z', voidedAt: '' }
+        ] };
 }
 // A single append-only journal makes concurrent writes non-destructive. Replaying
 // the spreadsheet's row order accepts only one event against a given revision.
 const HEADERS = ['eventId', 'aksi', 'waktu', 'idUtang', 'nama', 'kontrak', 'pokok', 'tenor', 'cicilan', 'bulanAwal', 'tanggalAwal', 'warna', 'angsuran', 'tanggalBayar', 'idPembayaranBatal', 'versiSebelum', 'tanpaTenor'];
 const idOK = (s) =&gt; typeof s === 'string' &amp;&amp; /^[\w-]{1,170}$/.test(s);
-function actionId(a) { return a.type === 'add' ? 'add-' + a.debt.id : a.type === 'undo' ? 'undo-' + a.paymentId : a.id; }
+function actionId(a) { return a.type === 'add' ? 'add-' + a.debt.id : a.type === 'undo' ? 'undo-' + a.paymentId : a.type === 'add-saving' ? 'saving-' + a.saving.id : a.type === 'undo-saving' ? 'undosaving-' + a.entryId : a.id; }
 function encodeEntry(a, p, at = new Date().toISOString()) {
+    if (a.type === 'add-saving' || a.type === 'deposit' || a.type === 'withdraw' || a.type === 'undo-saving') {
+        const savingId = a.type === 'add-saving' ? a.saving.id : a.type === 'undo-saving' ? (p.ledger.savingEntries || []).find(e =&gt; e.id === a.entryId)?.savingId : a.savingId;
+        if (!savingId)
+            throw new Error('Tabungan tidak ditemukan.');
+        applyAction(p.ledger, a, at);
+        const rev = p.revisions.get(savingId) || '';
+        if (a.type === 'add-saving')
+            return [actionId(a), a.type, at, savingId, a.saving.name, a.saving.note, '', '', '', '', '', a.saving.color, '', '', '', rev, ''];
+        if (a.type === 'undo-saving')
+            return [actionId(a), a.type, at, savingId, '', '', '', '', '', '', '', '', '', '', a.entryId, rev, ''];
+        return [actionId(a), a.type, at, savingId, '', a.note, '', '', '', '', '', '', a.amount, a.at, '', rev, ''];
+    }
     const debt = a.type === 'add' ? a.debt : a.type === 'undo' ? p.ledger.debts.find(d =&gt; d.id === p.ledger.payments.find(x =&gt; x.id === a.paymentId)?.debtId) : p.ledger.debts.find(d =&gt; d.id === a.debtId);
     if (!debt)
         throw new Error('Kontrak tidak ditemukan.');
@@ -123,6 +214,21 @@ function decodeEntry(row, n) {
     else if (type === 'hide' || type === 'unhide') {
         action = type === 'hide' ? { type: 'hide', debtId, id } : { type: 'unhide', debtId, id };
     }
+    else if (type === 'add-saving') {
+        const saving = { id: debtId, name, note: typeof contract === 'string' ? contract : '', color };
+        validateSaving(saving);
+        action = { type: 'add-saving', saving };
+    }
+    else if (type === 'deposit' || type === 'withdraw') {
+        if (typeof number !== 'number' || !Number.isSafeInteger(number) || number &lt; 1 || typeof paidAt !== 'string' || !validDate(paidAt) || (contract !== undefined &amp;&amp; contract !== '' &amp;&amp; typeof contract !== 'string'))
+            throw new Error(`Baris ${n}: data tabungan tidak valid.`);
+        action = { type, id, savingId: debtId, amount: number, note: typeof contract === 'string' ? contract : '', at: paidAt };
+    }
+    else if (type === 'undo-saving') {
+        if (!idOK(paymentId))
+            throw new Error(`Baris ${n}: referensi pembatalan tabungan tidak valid.`);
+        action = { type: 'undo-saving', entryId: paymentId };
+    }
     else
         throw new Error(`Baris ${n}: aksi tidak dikenal.`);
     return { id, debtId, at, action, revision: typeof revision === 'string' ? revision : '' };
@@ -130,7 +236,7 @@ function decodeEntry(row, n) {
 function replay(rows) {
     if (!rows.length || HEADERS.some((h, i) =&gt; rows[0][i] !== h))
         throw new Error('Header tab Transaksi tidak sesuai. Pilih spreadsheet yang dibuat oleh Lunas.');
-    const p = { ledger: { debts: [], payments: [] }, revisions: new Map(), accepted: new Set(), conflicts: [] }, seen = new Map();
+    const p = { ledger: { debts: [], payments: [], savings: [], savingEntries: [] }, revisions: new Map(), accepted: new Set(), conflicts: [] }, seen = new Map();
     for (let i = 1; i &lt; rows.length; i++) {
         const row = rows[i];
         if (row.every(v =&gt; v === '' || v === null || v === undefined))
@@ -150,8 +256,12 @@ function replay(rows) {
             const action = e.action;
             if (action.type === 'undo' &amp;&amp; p.ledger.payments.find(x =&gt; x.id === action.paymentId)?.debtId !== e.debtId)
                 throw new Error('Referensi utang tidak cocok.');
+            if (action.type === 'undo-saving' &amp;&amp; (p.ledger.savingEntries || []).find(x =&gt; x.id === action.entryId)?.savingId !== e.debtId)
+                throw new Error('Referensi tabungan tidak cocok.');
             if (e.action.type === 'add' &amp;&amp; p.ledger.debts.some(d =&gt; d.id === e.debtId))
                 throw new Error('Kontrak sudah ada.');
+            if (e.action.type === 'add-saving' &amp;&amp; (p.ledger.savings || []).some(s =&gt; s.id === e.debtId))
+                throw new Error('Tabungan sudah ada.');
             p.ledger = applyAction(p.ledger, e.action, e.at);
             p.revisions.set(e.debtId, e.id);
             p.accepted.add(e.id);
@@ -244,14 +354,14 @@ function readLunas_(props){
 function canonicalLunas_(value){if(Array.isArray(value))return '['+value.map(canonicalLunas_).join(',')+']';if(value&amp;&amp;typeof value==='object')return '{'+Object.keys(value).sort().map(key=&gt;JSON.stringify(key)+':'+canonicalLunas_(value[key])).join(',')+'}';return JSON.stringify(value);}
 function writeLunas_(request,props){
   const {sheet,rows,projection}=readLunas_(props),action=request.action;
-  if(!action||!['add','pay','undo','hide','unhide'].includes(action.type))throw new Error('Aksi tidak valid.');
+  if(!action||!['add','pay','undo','hide','unhide','add-saving','deposit','withdraw','undo-saving'].includes(action.type))throw new Error('Aksi tidak valid.');
   const id=LunasCore.actionId(action),existing=rows.slice(1).find(row=&gt;row[0]===id);
   if(existing){
     if(canonicalLunas_(LunasCore.decodeEntry(existing,0).action)!==canonicalLunas_(action))throw new Error('ID transaksi digunakan untuk data berbeda.');
     if(projection.accepted.has(id))return rows;
     throw new Error('Catatan sebelumnya bentrok. Muat ulang sebelum membuat catatan baru.');
   }
-  const debtId=action.type==='add'?action.debt.id:action.type==='undo'?projection.ledger.payments.find(p=&gt;p.id===action.paymentId)?.debtId:action.debtId;
+  const debtId=action.type==='add'?action.debt.id:action.type==='undo'?projection.ledger.payments.find(p=&gt;p.id===action.paymentId)?.debtId:action.type==='add-saving'?action.saving.id:action.type==='deposit'||action.type==='withdraw'?action.savingId:action.type==='undo-saving'?(projection.ledger.savingEntries||[]).find(e=&gt;e.id===action.entryId)?.savingId:action.debtId;
   if((projection.revisions.get(debtId)||'')!==request.revision)throw new Error('Data berubah di perangkat lain. Muat ulang sebelum mencatat pembayaran.');
   const row=LunasCore.encodeEntry(action,projection);
   // Plain text prevents Sheets from evaluating user-entered names as formulas.

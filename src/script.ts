@@ -76,7 +76,7 @@ export const scriptSheets={
   async read(url:string){const rows=await request(url,{method:'read',token:token(url)}) as unknown[][];if(!Array.isArray(rows))throw new Error('Format data spreadsheet tidak valid.');return replay(rows);},
   async write(url:string,action:Action){
     const before=await scriptSheets.read(url);
-    const debtId=action.type==='add'?action.debt.id:action.type==='undo'?before.ledger.payments.find(p=>p.id===action.paymentId)?.debtId:action.debtId;
+    const debtId=action.type==='add'?action.debt.id:action.type==='undo'?before.ledger.payments.find(p=>p.id===action.paymentId)?.debtId:action.type==='add-saving'?action.saving.id:action.type==='deposit'||action.type==='withdraw'?action.savingId:action.type==='undo-saving'?(before.ledger.savingEntries||[]).find(e=>e.id===action.entryId)?.savingId:action.debtId;
     const rows=await request(url,{method:'write',token:token(url),action,revision:before.revisions.get(debtId||'')||''}) as unknown[][];
     if(!Array.isArray(rows))throw new Error('Format respons penyimpanan tidak valid.');return replay(rows);
   },

@@ -1,7 +1,9 @@
 export type Debt = { id:string; name:string; contract:string; principal:number; months:number; installment:number; initialPaid:number; firstDue:string; color:string; indefinite?:boolean; hidden?:boolean };
 export type Payment = { id:string; debtId:string; number:number; amount:number; paidAt:string; createdAt:string; voidedAt:string };
-export type Ledger = { debts:Debt[]; payments:Payment[] };
-export type Action = {type:'add';debt:Debt}|{type:'pay';debtId:string;number:number;id:string;paidAt:string}|{type:'undo';paymentId:string}|{type:'hide';debtId:string;id:string}|{type:'unhide';debtId:string;id:string};
+export type Saving = { id:string; name:string; note:string; color:string };
+export type SavingEntry = { id:string; savingId:string; kind:'deposit'|'withdraw'; amount:number; note:string; at:string; createdAt:string; voidedAt:string };
+export type Ledger = { debts:Debt[]; payments:Payment[]; savings?:Saving[]; savingEntries?:SavingEntry[] };
+export type Action = {type:'add';debt:Debt}|{type:'pay';debtId:string;number:number;id:string;paidAt:string}|{type:'undo';paymentId:string}|{type:'hide';debtId:string;id:string}|{type:'unhide';debtId:string;id:string}|{type:'add-saving';saving:Saving}|{type:'deposit';savingId:string;id:string;amount:number;note:string;at:string}|{type:'withdraw';savingId:string;id:string;amount:number;note:string;at:string}|{type:'undo-saving';entryId:string};
 export const rupiah=(v:number)=>new Intl.NumberFormat('id-ID',{style:'currency',currency:'IDR',maximumFractionDigits:0}).format(v);
 export const today=()=>new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Jakarta',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date());
 export function dueDate(d:Debt,n:number){const[y,m,day]=d.firstDue.split('-').map(Number);const date=new Date(Date.UTC(y,m-1+n-1,1));const last=new Date(Date.UTC(date.getUTCFullYear(),date.getUTCMonth()+1,0)).getUTCDate();date.setUTCDate(Math.min(day,last));return date.toISOString().slice(0,10);}
@@ -34,6 +36,15 @@ export function validateDebt(d:Debt){
   if(d.installment*d.months<d.principal)throw new Error('Total cicilan tidak boleh kurang dari pokok pinjaman.');
 }
 export function validDate(s:string){return /^\d{4}-\d{2}-\d{2}$/.test(s)&&!Number.isNaN(Date.parse(s))&&new Date(s).toISOString().slice(0,10)===s;}
+export function validateSaving(s:Saving){
+  if(!s||typeof s.id!=='string'||!/^[\w-]{1,80}$/.test(s.id)||typeof s.name!=='string'||!s.name.trim()||s.name.length>80||typeof s.note!=='string'||s.note.length>100)throw new Error('Nama tabungan atau catatan tidak valid.');
+  if(!['green','blue','orange','purple'].includes(s.color))throw new Error('Warna tidak valid.');
+}
+export function savingBalance(s:Saving,entries:SavingEntry[]|undefined){
+  const es=(entries||[]).filter(e=>e.savingId===s.id&&!e.voidedAt);let deposits=0,withdrawals=0;
+  for(const e of es){if(e.kind==='deposit')deposits+=e.amount;else withdrawals+=e.amount;}
+  return{deposits,withdrawals,balance:deposits-withdrawals,count:es.length};
+}
 export function applyAction(ledger:Ledger,a:Action,now=new Date().toISOString()):Ledger{
   const next=structuredClone(ledger);
   if(a.type==='add'){validateDebt(a.debt);if(next.debts.some(d=>d.id===a.debt.id))return next;if(next.debts.length>=500)throw new Error('Maksimum 500 utang.');next.debts.push({...a.debt,name:a.debt.name.trim(),contract:a.debt.contract.trim()});}
@@ -49,6 +60,24 @@ export function applyAction(ledger:Ledger,a:Action,now=new Date().toISOString())
   }else if(a.type==='hide'||a.type==='unhide'){
     if(typeof a.id!=='string'||!/^[\w-]{1,80}$/.test(a.id))throw new Error('ID aksi tidak valid.');
     const d=next.debts.find(d=>d.id===a.debtId);if(!d)throw new Error('Utang tidak ditemukan.');d.hidden=a.type==='hide';
+  }else if(a.type==='add-saving'){
+    validateSaving(a.saving);next.savings??=[];next.savingEntries??=[];
+    if(next.savings.some(s=>s.id===a.saving.id))return next;if(next.savings.length>=100)throw new Error('Maksimum 100 tabungan.');
+    next.savings.push({...a.saving,name:a.saving.name.trim(),note:a.saving.note.trim()});
+  }else if(a.type==='deposit'||a.type==='withdraw'){
+    if(typeof a.id!=='string'||!/^[\w-]{1,80}$/.test(a.id))throw new Error('ID transaksi tabungan tidak valid.');
+    next.savingEntries??=[];if(next.savingEntries.some(e=>e.id===a.id))return next;
+    const s=(next.savings||[]).find(s=>s.id===a.savingId);if(!s)throw new Error('Tabungan tidak ditemukan.');
+    if(!Number.isSafeInteger(a.amount)||a.amount<1||a.amount>1e12)throw new Error('Nominal harus berupa rupiah bulat yang positif.');
+    if(typeof a.note!=='string'||a.note.length>100)throw new Error('Catatan terlalu panjang.');
+    if(!validDate(a.at)||a.at>today())throw new Error('Tanggal tidak valid atau masih di masa depan.');
+    if(a.type==='withdraw'&&a.amount>savingBalance(s,next.savingEntries).balance)throw new Error('Nominal melebihi saldo tabungan.');
+    next.savingEntries.push({id:a.id,savingId:s.id,kind:a.type,amount:a.amount,note:a.note.trim(),at:a.at,createdAt:now,voidedAt:''});
+  }else if(a.type==='undo-saving'){
+    next.savingEntries??=[];const e=next.savingEntries.find(e=>e.id===a.entryId);if(!e)throw new Error('Transaksi tabungan tidak ditemukan.');if(e.voidedAt)return next;
+    if(next.savingEntries.some(x=>x.savingId===e.savingId&&!x.voidedAt&&x.createdAt>e.createdAt))throw new Error('Hanya transaksi terakhir yang dapat dibatalkan.');
+    if(e.kind==='deposit'){const s=(next.savings||[]).find(s=>s.id===e.savingId);if(s&&savingBalance(s,next.savingEntries.filter(x=>x.id!==e.id)).balance<0)throw new Error('Pembatalan membuat saldo tabungan negatif.');}
+    e.voidedAt=now;
   }else throw new Error('Aksi tidak dikenali.');return next;
 }
 // Data contoh generik untuk mode lokal/demo (sebelum tersambung ke Google Sheets).
@@ -57,4 +86,12 @@ export function demoLedger():Ledger{return{debts:[
 {id:'contoh-cicilan',name:'Cicilan Contoh',contract:'CT-001',principal:12000000,months:12,installment:1100000,initialPaid:3,firstDue:'2026-06-10',color:'orange'},
 {id:'contoh-kpr',name:'Pinjaman Contoh',contract:'CT-002',principal:24000000,months:24,installment:1150000,initialPaid:5,firstDue:'2026-03-05',color:'purple'},
 {id:'contoh-wajib',name:'Pengeluaran Wajib (contoh)',contract:'Rutin bulanan',principal:1000000,months:1,installment:1000000,initialPaid:0,firstDue:'2026-12-01',color:'green',indefinite:true}
-],payments:[]};}
+],payments:[],savings:[
+{id:'contoh-darurat',name:'Dana Darurat (contoh)',note:'Target 6x pengeluaran bulanan',color:'blue'},
+{id:'contoh-liburan',name:'Tabungan Liburan (contoh)',note:'',color:'green'}
+],savingEntries:[
+{id:'se-1',savingId:'contoh-darurat',kind:'deposit',amount:2000000,note:'Setoran awal',at:'2026-10-05',createdAt:'2026-10-05T03:00:00.000Z',voidedAt:''},
+{id:'se-2',savingId:'contoh-darurat',kind:'deposit',amount:2000000,note:'Rutin November',at:'2026-11-05',createdAt:'2026-11-05T03:00:00.000Z',voidedAt:''},
+{id:'se-3',savingId:'contoh-liburan',kind:'deposit',amount:1500000,note:'',at:'2026-11-20',createdAt:'2026-11-20T03:00:00.000Z',voidedAt:''},
+{id:'se-4',savingId:'contoh-darurat',kind:'withdraw',amount:1000000,note:'Servis motor',at:'2026-12-10',createdAt:'2026-12-10T03:00:00.000Z',voidedAt:''}
+]};}
