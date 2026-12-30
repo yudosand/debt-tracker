@@ -3,7 +3,7 @@ export type Payment = { id:string; debtId:string; number:number; amount:number; 
 export type Saving = { id:string; name:string; note:string; color:string };
 export type SavingEntry = { id:string; savingId:string; kind:'deposit'|'withdraw'; amount:number; note:string; at:string; createdAt:string; voidedAt:string };
 export type Ledger = { debts:Debt[]; payments:Payment[]; savings?:Saving[]; savingEntries?:SavingEntry[] };
-export type Action = {type:'add';debt:Debt}|{type:'pay';debtId:string;number:number;id:string;paidAt:string}|{type:'undo';paymentId:string}|{type:'hide';debtId:string;id:string}|{type:'unhide';debtId:string;id:string}|{type:'add-saving';saving:Saving}|{type:'deposit';savingId:string;id:string;amount:number;note:string;at:string}|{type:'withdraw';savingId:string;id:string;amount:number;note:string;at:string}|{type:'undo-saving';entryId:string};
+export type Action = {type:'add';debt:Debt}|{type:'edit';debtId:string;id:string;debt:Debt}|{type:'remove';debtId:string;id:string}|{type:'pay';debtId:string;number:number;id:string;paidAt:string}|{type:'undo';paymentId:string}|{type:'hide';debtId:string;id:string}|{type:'unhide';debtId:string;id:string}|{type:'add-saving';saving:Saving}|{type:'deposit';savingId:string;id:string;amount:number;note:string;at:string}|{type:'withdraw';savingId:string;id:string;amount:number;note:string;at:string}|{type:'undo-saving';entryId:string};
 export const rupiah=(v:number)=>new Intl.NumberFormat('id-ID',{style:'currency',currency:'IDR',maximumFractionDigits:0}).format(v);
 export const today=()=>new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Jakarta',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date());
 export function dueDate(d:Debt,n:number){const[y,m,day]=d.firstDue.split('-').map(Number);const date=new Date(Date.UTC(y,m-1+n-1,1));const last=new Date(Date.UTC(date.getUTCFullYear(),date.getUTCMonth()+1,0)).getUTCDate();date.setUTCDate(Math.min(day,last));return date.toISOString().slice(0,10);}
@@ -60,6 +60,21 @@ export function applyAction(ledger:Ledger,a:Action,now=new Date().toISOString())
   }else if(a.type==='hide'||a.type==='unhide'){
     if(typeof a.id!=='string'||!/^[\w-]{1,80}$/.test(a.id))throw new Error('ID aksi tidak valid.');
     const d=next.debts.find(d=>d.id===a.debtId);if(!d)throw new Error('Utang tidak ditemukan.');d.hidden=a.type==='hide';
+  }else if(a.type==='edit'){
+    if(typeof a.id!=='string'||!/^[\w-]{1,80}$/.test(a.id))throw new Error('ID aksi tidak valid.');
+    const i=next.debts.findIndex(d=>d.id===a.debtId);if(i<0)throw new Error('Utang tidak ditemukan.');
+    const cur=next.debts[i],updated={...a.debt,id:cur.id,indefinite:cur.indefinite,hidden:cur.hidden};validateDebt(updated);
+    if(!cur.indefinite){
+      const live=next.payments.filter(p=>p.debtId===cur.id&&!p.voidedAt);
+      const maxNumber=live.reduce((m,p)=>Math.max(m,p.number),0);
+      if(updated.months<maxNumber)throw new Error('Tenor tidak boleh lebih kecil dari angsuran terakhir yang sudah dibayar.');
+      if(updated.initialPaid+live.length>updated.months)throw new Error('Jumlah bulan terbayar melebihi tenor baru. Batalkan sebagian pembayaran dulu.');
+    }
+    next.debts[i]={...updated,name:updated.name.trim(),contract:updated.contract.trim()};
+  }else if(a.type==='remove'){
+    if(typeof a.id!=='string'||!/^[\w-]{1,80}$/.test(a.id))throw new Error('ID aksi tidak valid.');
+    const i=next.debts.findIndex(d=>d.id===a.debtId);if(i<0)throw new Error('Utang tidak ditemukan.');
+    next.debts.splice(i,1);next.payments=next.payments.filter(p=>p.debtId!==a.debtId);
   }else if(a.type==='add-saving'){
     validateSaving(a.saving);next.savings??=[];next.savingEntries??=[];
     if(next.savings.some(s=>s.id===a.saving.id))return next;if(next.savings.length>=100)throw new Error('Maksimum 100 tabungan.');

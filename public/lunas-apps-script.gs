@@ -101,6 +101,33 @@ function applyAction(ledger, a, now = new Date().toISOString()) {
             throw new Error('Utang tidak ditemukan.');
         d.hidden = a.type === 'hide';
     }
+    else if (a.type === 'edit') {
+        if (typeof a.id !== 'string' || !/^[\w-]{1,80}$/.test(a.id))
+            throw new Error('ID aksi tidak valid.');
+        const i = next.debts.findIndex(d => d.id === a.debtId);
+        if (i < 0)
+            throw new Error('Utang tidak ditemukan.');
+        const cur = next.debts[i], updated = { ...a.debt, id: cur.id, indefinite: cur.indefinite, hidden: cur.hidden };
+        validateDebt(updated);
+        if (!cur.indefinite) {
+            const live = next.payments.filter(p => p.debtId === cur.id && !p.voidedAt);
+            const maxNumber = live.reduce((m, p) => Math.max(m, p.number), 0);
+            if (updated.months < maxNumber)
+                throw new Error('Tenor tidak boleh lebih kecil dari angsuran terakhir yang sudah dibayar.');
+            if (updated.initialPaid + live.length > updated.months)
+                throw new Error('Jumlah bulan terbayar melebihi tenor baru. Batalkan sebagian pembayaran dulu.');
+        }
+        next.debts[i] = { ...updated, name: updated.name.trim(), contract: updated.contract.trim() };
+    }
+    else if (a.type === 'remove') {
+        if (typeof a.id !== 'string' || !/^[\w-]{1,80}$/.test(a.id))
+            throw new Error('ID aksi tidak valid.');
+        const i = next.debts.findIndex(d => d.id === a.debtId);
+        if (i < 0)
+            throw new Error('Utang tidak ditemukan.');
+        next.debts.splice(i, 1);
+        next.payments = next.payments.filter(p => p.debtId !== a.debtId);
+    }
     else if (a.type === 'add-saving') {
         validateSaving(a.saving);
         next.savings ?? (next.savings = []);
@@ -185,7 +212,7 @@ function encodeEntry(a, p, at = new Date().toISOString()) {
             return [actionId(a), a.type, at, savingId, '', '', '', '', '', '', '', '', '', '', a.entryId, rev, ''];
         return [actionId(a), a.type, at, savingId, '', a.note, '', '', '', '', '', '', a.amount, a.at, '', rev, ''];
     }
-    const debt = a.type === 'add' ? a.debt : a.type === 'undo' ? p.ledger.debts.find(d => d.id === p.ledger.payments.find(x => x.id === a.paymentId)?.debtId) : p.ledger.debts.find(d => d.id === a.debtId);
+    const debt = a.type === 'add' || a.type === 'edit' ? a.debt : a.type === 'undo' ? p.ledger.debts.find(d => d.id === p.ledger.payments.find(x => x.id === a.paymentId)?.debtId) : p.ledger.debts.find(d => d.id === a.debtId);
     if (!debt)
         throw new Error('Kontrak tidak ditemukan.');
     applyAction(p.ledger, a, at);
@@ -200,6 +227,14 @@ function decodeEntry(row, n) {
         const debt = { id: debtId, name, contract: contract ?? '', principal, months, installment, initialPaid, firstDue, color, indefinite: tanpaTenor === 1 || tanpaTenor === '1' || tanpaTenor === true };
         validateDebt(debt);
         action = { type: 'add', debt };
+    }
+    else if (type === 'edit') {
+        const debt = { id: debtId, name, contract: contract ?? '', principal, months, installment, initialPaid, firstDue, color, indefinite: tanpaTenor === 1 || tanpaTenor === '1' || tanpaTenor === true };
+        validateDebt(debt);
+        action = { type: 'edit', debtId, id, debt };
+    }
+    else if (type === 'remove') {
+        action = { type: 'remove', debtId, id };
     }
     else if (type === 'pay') {
         if (typeof number !== 'number' || !Number.isInteger(number) || number < 1 || typeof paidAt !== 'string' || !validDate(paidAt))
@@ -354,7 +389,7 @@ function readLunas_(props){
 function canonicalLunas_(value){if(Array.isArray(value))return '['+value.map(canonicalLunas_).join(',')+']';if(value&&typeof value==='object')return '{'+Object.keys(value).sort().map(key=>JSON.stringify(key)+':'+canonicalLunas_(value[key])).join(',')+'}';return JSON.stringify(value);}
 function writeLunas_(request,props){
   const {sheet,rows,projection}=readLunas_(props),action=request.action;
-  if(!action||!['add','pay','undo','hide','unhide','add-saving','deposit','withdraw','undo-saving'].includes(action.type))throw new Error('Aksi tidak valid.');
+  if(!action||!['add','edit','remove','pay','undo','hide','unhide','add-saving','deposit','withdraw','undo-saving'].includes(action.type))throw new Error('Aksi tidak valid.');
   const id=LunasCore.actionId(action),existing=rows.slice(1).find(row=>row[0]===id);
   if(existing){
     if(canonicalLunas_(LunasCore.decodeEntry(existing,0).action)!==canonicalLunas_(action))throw new Error('ID transaksi digunakan untuk data berbeda.');

@@ -18,7 +18,7 @@ export function encodeEntry(a:Action,p:Projection,at=new Date().toISOString()):C
     if(a.type==='undo-saving')return[actionId(a),a.type,at,savingId,'','','','','','','','','','',a.entryId,rev,''];
     return[actionId(a),a.type,at,savingId,'',a.note,'','','','','','',a.amount,a.at,'',rev,''];
   }
-  const debt=a.type==='add'?a.debt:a.type==='undo'?p.ledger.debts.find(d=>d.id===p.ledger.payments.find(x=>x.id===a.paymentId)?.debtId):p.ledger.debts.find(d=>d.id===a.debtId);
+  const debt=a.type==='add'||a.type==='edit'?a.debt:a.type==='undo'?p.ledger.debts.find(d=>d.id===p.ledger.payments.find(x=>x.id===a.paymentId)?.debtId):p.ledger.debts.find(d=>d.id===a.debtId);
   if(!debt)throw new Error('Kontrak tidak ditemukan.');
   applyAction(p.ledger,a,at);
   return[actionId(a),a.type,at,debt.id,debt.name,debt.contract,debt.principal,debt.months,debt.installment,debt.initialPaid,debt.firstDue,debt.color,a.type==='pay'?a.number:'',a.type==='pay'?a.paidAt:'',a.type==='undo'?a.paymentId:'',p.revisions.get(debt.id)||'',debt.indefinite?1:''];
@@ -29,6 +29,10 @@ export function decodeEntry(row:unknown[],n:number):Entry{
   let action:Action;
   if(type==='add'){
     const debt={id:debtId,name,contract:contract??'',principal,months,installment,initialPaid,firstDue,color,indefinite:tanpaTenor===1||tanpaTenor==='1'||tanpaTenor===true} as Parameters<typeof validateDebt>[0];validateDebt(debt);action={type:'add',debt};
+  }else if(type==='edit'){
+    const debt={id:debtId,name,contract:contract??'',principal,months,installment,initialPaid,firstDue,color,indefinite:tanpaTenor===1||tanpaTenor==='1'||tanpaTenor===true} as Parameters<typeof validateDebt>[0];validateDebt(debt);action={type:'edit',debtId,id,debt};
+  }else if(type==='remove'){
+    action={type:'remove',debtId,id};
   }else if(type==='pay'){
     if(typeof number!=='number'||!Number.isInteger(number)||number<1||typeof paidAt!=='string'||!validDate(paidAt))throw new Error(`Baris ${n}: data pembayaran tidak valid.`);
     action={type:'pay',id,debtId,number,paidAt};

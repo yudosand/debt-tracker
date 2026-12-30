@@ -76,7 +76,7 @@ function readLunas_(props){
 function canonicalLunas_(value){if(Array.isArray(value))return '['+value.map(canonicalLunas_).join(',')+']';if(value&&typeof value==='object')return '{'+Object.keys(value).sort().map(key=>JSON.stringify(key)+':'+canonicalLunas_(value[key])).join(',')+'}';return JSON.stringify(value);}
 function writeLunas_(request,props){
   const {sheet,rows,projection}=readLunas_(props),action=request.action;
-  if(!action||!['add','pay','undo','hide','unhide','add-saving','deposit','withdraw','undo-saving'].includes(action.type))throw new Error('Aksi tidak valid.');
+  if(!action||!['add','edit','remove','pay','undo','hide','unhide','add-saving','deposit','withdraw','undo-saving'].includes(action.type))throw new Error('Aksi tidak valid.');
   const id=LunasCore.actionId(action),existing=rows.slice(1).find(row=>row[0]===id);
   if(existing){
     if(canonicalLunas_(LunasCore.decodeEntry(existing,0).action)!==canonicalLunas_(action))throw new Error('ID transaksi digunakan untuk data berbeda.');
